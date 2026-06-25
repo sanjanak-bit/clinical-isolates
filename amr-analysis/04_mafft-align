@@ -1,0 +1,10 @@
+# For alignment of nimB
+mafft --adjustdirection align/all_nimB_contigs.fasta > align/aln_nimB_isolates.fasta
+
+# For alignment of proteins
+mafft --addfragments rpoB_contigs.fasta --keeplength --reorder rpoB.fasta > align/aln_rpoB_isolates.fasta
+mafft --addfragments rpoC_contigs.fasta --keeplength --reorder rpoC.fasta > align/aln_rpoC_clade.fasta
+mafft --addfragments vanR_contigs.fasta --keeplength --reorder vanR.fasta > align/aln_vanR_clade.fasta
+mafft --addfragments vanS_contigs.fasta --keeplength --reorder vanS.fasta > align/aln_vanS_clade.fasta
+mafft --addfragments gyrA_contigs.fasta --keeplength --reorder gyrA.fasta > align/aln_gyrA_clade.fasta
+mafft --addfragments vanXY_contigs.fasta --keeplength --reorder vanXY.fasta > align/aln_vanXY_clade.fasta
