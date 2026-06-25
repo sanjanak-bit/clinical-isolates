@@ -1,0 +1,80 @@
+# Flye v.2.9.6 was used to assemble nanopore reads of 155 isolates
+
+#!/bin/bash
+
+### === SLURM PARAMETERS ===
+#SBATCH --account=def-acdoxey
+#SBATCH --time=7-00:00:00
+#SBATCH --cpus-per-task=20
+#SBATCH --mem=250G
+#SBATCH --job-name=flye_barcodes
+#SBATCH --output=flye_barcodes_%A_%a.out
+#SBATCH --mail-type=ALL
+#SBATCH --mail-user=s24kalra@uwaterloo.ca
+#SBATCH --array=1-96%5
+
+# %10 means run at most 10 barcodes at once (change to what your account can handle)
+
+# === Activate conda and Flye environment ===
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate flye-env
+
+# === Set up directories ===
+BASE_DIR="/home/s24kalra/scratch/sequencing_cedar/sup_basecalling_all_batches/Batch_1"
+CONCAT_DIR="$BASE_DIR/concat_fastqs"
+ASSEMBLY_DIR="$BASE_DIR/flye_output"
+THREADS=20
+GENOME_SIZE="4.3m"
+BARCODE_LIST="$BASE_DIR/barcodes.txt"
+
+mkdir -p "$CONCAT_DIR"
+mkdir -p "$ASSEMBLY_DIR"
+
+# === Pick the barcode for this array task ===
+BARCODE=$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$BARCODE_LIST")
+
+if [ -z "${BARCODE:-}" ]; then
+  echo "[ERROR] Could not read barcode for task id ${SLURM_ARRAY_TASK_ID}"
+  exit 1
+fi
+
+BC_PATH="$BASE_DIR/$BARCODE"
+if [ ! -d "$BC_PATH" ]; then
+  echo "[ERROR] Folder not found: $BC_PATH"
+  exit 1
+fi
+
+CONCAT_FASTQ="$CONCAT_DIR/${BARCODE}_concat.fastq"
+OUTDIR="$ASSEMBLY_DIR/$BARCODE"
+
+if [ -s "$CONCAT_FASTQ" ]; then
+    echo "[SKIP] $BARCODE already concatenated."
+else
+    echo "[INFO] Concatenating and renaming reads for $BARCODE ..."
+    zcat "$BC_PATH"/*.fastq.gz | seqkit rename --quiet -n -o "$CONCAT_FASTQ"
+fi
+
+if [ ! -s "$CONCAT_FASTQ" ]; then
+    echo "[ERROR] Failed to create $CONCAT_FASTQ. Exiting."
+    exit 1
+fi
+
+if [ -d "$OUTDIR" ]; then
+    echo "[SKIP] Assembly already exists for $BARCODE."
+    exit 0
+fi
+
+echo "[INFO] Running Flye for $BARCODE ..."
+flye --nano-hq "$CONCAT_FASTQ" \
+     --out-dir "$OUTDIR" \
+     --threads "$THREADS" \
+     --genome-size "$GENOME_SIZE" \
+     --iterations 2
+
+# Rename final assembly file
+if [ -f "$OUTDIR/assembly.fasta" ]; then
+    mv "$OUTDIR/assembly.fasta" "$OUTDIR/${BARCODE}_assembly.fasta"
+    echo "[INFO] Renamed output to ${BARCODE}_assembly.fasta"
+else
+    echo "[WARNING] Flye did not produce assembly.fasta for $BARCODE"
+fi
