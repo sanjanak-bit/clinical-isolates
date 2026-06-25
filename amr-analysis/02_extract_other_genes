@@ -1,0 +1,92 @@
+#!/bin/bash
+
+#SBATCH --account=def-acdoxey
+#SBATCH --time=20:00:00
+#SBATCH --cpus-per-task=20
+#SBATCH --mem=200G
+#SBATCH --job-name="output_3_combined"
+#SBATCH --mail-type=ALL
+#SBATCH --mail-user=s24kalra@uwaterloo.ca
+
+module load blast+/2.14.1
+module load samtools || { echo "samtools is required but not available, exiting."; exit 1; }
+
+# === Paths ===
+# Folder containing isolate fasta files
+BASE_FOLDER="/home/s24kalra/scratch/sequencing_cedar/sup_basecalling_all_batches/all_batches_seqs/all_seqs"
+
+# Folder containing query gene fasta files
+QUERY_FOLDER="/home/s24kalra/scratch/sequencing_cedar/sup_basecalling_all_batches/all_batches_seqs/snp_analysis"
+
+# Output folder
+OUTPUT_FOLDER="/home/s24kalra/scratch/sequencing_cedar/sup_basecalling_all_batches/all_batches_seqs/snp_analysis/results"
+mkdir -p "$OUTPUT_FOLDER"
+
+# === Genes and thresholds ===
+declare -A GENE_THRESHOLDS=(
+    [gyrA]=90
+    [vanR]=90
+    [vanS]=90
+    [rpoB]=90
+    [rpoC]=90
+)
+
+# === Create gene-specific output folders ===
+for GENE in "${!GENE_THRESHOLDS[@]}"; do
+    mkdir -p "$OUTPUT_FOLDER/$GENE"
+done
+
+# === Loop through fasta files ===
+for FILE in "$BASE_FOLDER"/isolate*.fasta; do
+    DATASET=$(basename "$FILE" .fasta)
+
+    echo "Creating BLAST database for $DATASET..."
+    makeblastdb -in "$FILE" -dbtype nucl
+
+    # === Loop through genes ===
+    for GENE in "${!GENE_THRESHOLDS[@]}"; do
+        IDENTITY=${GENE_THRESHOLDS[$GENE]}
+        QUERY="$QUERY_FOLDER/${GENE}.fasta"
+        OUTPUT_FILE="$OUTPUT_FOLDER/$GENE/${DATASET}_${GENE}.matches.fasta"
+        TEMP_FILE="temp_${DATASET}_${GENE}.txt"
+
+        echo "Running TBLASTN for $DATASET against $GENE at $IDENTITY%..."
+
+        tblastn -query "$QUERY" -db "$FILE" \
+            -outfmt "6 sseqid sstart send pident length sseq" -evalue 1e-10 \
+            | awk -v id="$IDENTITY" '$4 >= id' > "$TEMP_FILE"
+
+        if [ -s "$TEMP_FILE" ]; then
+            while read -r contig_id start_pos end_pos pident length protein_sequence; do
+                if [ "$start_pos" -gt "$end_pos" ]; then
+                    temp="$start_pos"
+                    start_pos="$end_pos"
+                    end_pos="$temp"
+                fi
+
+                header="${contig_id}_${start_pos}_${end_pos}"
+
+                if [ ! -f "$OUTPUT_FILE" ] || ! grep -q "^>${header}$" "$OUTPUT_FILE"; then
+                    echo ">$header" >> "$OUTPUT_FILE"
+                    echo "$protein_sequence" >> "$OUTPUT_FILE"
+                    echo "Saved ${header} to $OUTPUT_FILE"
+                else
+                    echo "${header} already saved; skipping."
+                fi
+            done < "$TEMP_FILE"
+        else
+            echo "No matches for $GENE in $DATASET."
+        fi
+
+        rm -f "$TEMP_FILE"
+    done
+done
+
+echo "All genes processed for all barcodes."
+
+# === Delete BLAST database files ===
+rm -f "$BASE_FOLDER"/*.nhr "$BASE_FOLDER"/*.nin "$BASE_FOLDER"/*.nsq \
+      "$BASE_FOLDER"/*.not "$BASE_FOLDER"/*.ntf "$BASE_FOLDER"/*.nto \
+      "$BASE_FOLDER"/*.ndb "$BASE_FOLDER"/*.njs "$BASE_FOLDER"/*.fai
+
+echo "Temporary BLAST database files deleted."
