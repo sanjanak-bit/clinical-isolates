@@ -1,0 +1,18 @@
+# Running CARD on plasmids using the RGI interface to identify AMR genes/SNPs
+
+mkdir -p CARD_RGI_plasmids_results
+
+for plasmid in circular_plasmids/*.fasta
+do
+    base=$(basename "$plasmid" .fasta)
+
+    echo "Running CARD/RGI on $base"
+
+    rgi main \
+        --input_sequence "$plasmid" \
+        --output_file "CARD_RGI_plasmids_results/${base}" \
+        --input_type contig \
+        --clean \
+        --low_quality \
+        -n 8
+ 
