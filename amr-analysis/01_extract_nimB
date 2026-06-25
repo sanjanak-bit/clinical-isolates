@@ -1,0 +1,88 @@
+#!/bin/bash
+
+### SLURM PARAMETERS ###
+#SBATCH --account=def-acdoxey
+#SBATCH --time=15:00:00
+#SBATCH --cpus-per-task=20
+#SBATCH --mem=200G
+#SBATCH --job-name="_nimB"
+#SBATCH --mail-type=ALL
+#SBATCH --mail-user=s24kalra@uwaterloo.ca
+
+### LOAD MODULES ###
+module load blast+/2.14.1
+module load samtools || { echo "samtools is required but not available, exiting."; exit 1; }
+
+### SET PATHS ###
+# Folder containing all isolate fasta files
+BASE_FOLDER="/home/s24kalra/scratch/sequencing_cedar/sup_basecalling_all_batches/all_batches_seqs/all_seqs"
+
+# Folder containing reference/query fasta files like nimB.fasta
+QUERY_FOLDER="/home/s24kalra/scratch/sequencing_cedar/sup_basecalling_all_batches/all_batches_seqs/snp_analysis"
+
+# Output folder
+OUTPUT_FOLDER="/home/s24kalra/scratch/sequencing_cedar/sup_basecalling_all_batches/all_batches_seqs/snp_analysis/results"
+mkdir -p "$OUTPUT_FOLDER"
+
+### DEFINE REFERENCE GENES ###
+REFERENCES=("nimB")
+
+# Create gene-specific output folders
+for REF in "${REFERENCES[@]}"; do
+    mkdir -p "$OUTPUT_FOLDER/$REF"
+done
+
+### LOOP THROUGH FINAL FASTA FILES ###
+for FILE in "$BASE_FOLDER"/isolate*.fasta; do
+    DATASET=$(basename "$FILE" .fasta)
+
+    echo "Creating BLAST database for $DATASET..."
+    makeblastdb -in "$FILE" -dbtype nucl
+    echo "BLAST database created for $DATASET."
+
+    for REF in "${REFERENCES[@]}"; do
+        QUERY="$QUERY_FOLDER/${REF}.fasta"
+        OUTPUT_FILE="$OUTPUT_FOLDER/$REF/${DATASET}_${REF}.matches.fasta"
+        TEMP_FILE="temp_${DATASET}_${REF}.txt"
+
+        echo "Running BLAST alignment for $DATASET against $REF..."
+
+        blastn -query "$QUERY" -db "$FILE" \
+            -outfmt "6 sseqid sstart send pident length sseq" \
+            -evalue 1e-10 | awk '$4 >= 80' > "$TEMP_FILE"
+
+        if [ -s "$TEMP_FILE" ]; then
+            echo "Processing matches for $DATASET and $REF..."
+
+            while read -r contig_id start_pos end_pos pident length sequence; do
+                if [ "$start_pos" -gt "$end_pos" ]; then
+                    temp="$start_pos"
+                    start_pos="$end_pos"
+                    end_pos="$temp"
+                fi
+
+                unique_header="${contig_id}_${start_pos}_${end_pos}"
+
+                if [ ! -f "$OUTPUT_FILE" ] || ! grep -q "^>${unique_header}$" "$OUTPUT_FILE"; then
+                    samtools faidx "$FILE" "${contig_id}:${start_pos}-${end_pos}" \
+                        | sed "s/^>.*/>${unique_header}/" >> "$OUTPUT_FILE"
+                    echo "Saved ${unique_header} to $OUTPUT_FILE"
+                else
+                    echo "${unique_header} already saved; skipping."
+                fi
+            done < "$TEMP_FILE"
+        else
+            echo "No contigs align with $REF for $DATASET."
+        fi
+
+        rm -f "$TEMP_FILE"
+    done
+done
+
+echo "All matching contigs saved to $OUTPUT_FOLDER."
+
+# === Delete BLAST database files created in BASE_FOLDER ===
+rm -f "$BASE_FOLDER"/*.nhr "$BASE_FOLDER"/*.nin "$BASE_FOLDER"/*.nsq \
+      "$BASE_FOLDER"/*.not "$BASE_FOLDER"/*.ntf "$BASE_FOLDER"/*.nto \
+      "$BASE_FOLDER"/*.ndb "$BASE_FOLDER"/*.njs "$BASE_FOLDER"/*.fai
+
