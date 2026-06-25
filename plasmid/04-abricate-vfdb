@@ -1,0 +1,12 @@
+# Screening isolates through Abricate and the VFDB database to find virulence-associated genes 
+
+for f in circular_plasmids/*.fasta
+do
+    base=$(basename "$f" .fasta)
+
+    abricate \
+        --db vfdb \
+        "$f" \
+        > vfdb_results/${base}.tsv
+done
+ 
