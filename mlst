@@ -1,0 +1,8 @@
+# The PubMLST command-line tool was used to assign sequence types (STs) to all isolates.
+
+mlst --scheme cdifficile *.fasta > mlst_clinical_results.tsv
+
+# Isolates 43 and 533 have new glyA variants
+# Isolate_43 - glyA(186) and Isolate_533 - glyA(187)
+
+# Isolates 43, 533, and 798 have new STs
