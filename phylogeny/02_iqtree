@@ -1,0 +1,22 @@
+# core gene alignment file was used to create a ML tree using IQTree
+
+#!/bin/bash
+#SBATCH --job-name=iqtree_clinical
+#SBATCH --time=2-00:00:00
+#SBATCH --cpus-per-task=32
+#SBATCH --mem=64G
+#SBATCH --output=iqtree_%j.out
+#SBATCH --mail-user=s24kalra@uwaterloo.ca
+#SBATCH --mail-type=ALL
+
+module load StdEnv/2023 gcc/12.3
+module load iq-tree/2.3.6
+
+iqtree2 \
+  -s core_gene_alignment.aln \
+  -m GTR+G \
+  -bb 1000 \
+  -T ${SLURM_CPUS_PER_TASK} \
+  --prefix core_iqtree \
+  --seed 42
+
