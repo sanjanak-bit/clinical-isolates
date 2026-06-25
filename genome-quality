@@ -1,0 +1,40 @@
+# CheckM v.1.1.0 was used to assess genome completeness and contamination for all isolates.
+
+#!/bin/bash
+#SBATCH --account=def-acdoxey
+#SBATCH --job-name=checkm2_batch
+#SBATCH --cpus-per-task=20
+#SBATCH --mem=100G
+#SBATCH --time=20:00:00
+#SBATCH --output=checkm2_batch_%j.out
+#SBATCH --mail-type=ALL
+#SBATCH --mail-user=s24kalra@uwaterloo.ca
+
+# ──────────────────────────────────────────────
+# 1. Activate environment with CheckM2
+# ──────────────────────────────────────────────
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate checkm2
+
+# ──────────────────────────────────────────────
+# 2. Set variables
+# ──────────────────────────────────────────────
+INPUT_DIR="/home/s24kalra/scratch/sequencing_cedar/batch_1/checkm2_bins"
+OUTPUT_DIR="/home/s24kalra/scratch/sequencing_cedar/batch_1/checkm_results"
+DB_PATH="/home/s24kalra/scratch/checkm2_db/CheckM2_database/uniref100.KO.1.dmnd"
+THREADS=${SLURM_CPUS_PER_TASK:-20}
+
+mkdir -p "$OUTPUT_DIR"
+
+# ──────────────────────────────────────────────
+# 3. Run CheckM2
+# ──────────────────────────────────────────────
+checkm2 predict \
+  --input "$INPUT_DIR" \
+  --output-directory "$OUTPUT_DIR" \
+  --threads "$THREADS" \
+  --database_path "$DB_PATH" \
+  -x fasta \
+  --force
+
+echo "[DONE] CheckM2 run completed."
