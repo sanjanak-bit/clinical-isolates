@@ -1,6 +1,7 @@
 # Clinton's Methods
 
 **2.1 Whole-Genome Sequencing and Assembly**
+
 Genomic DNA was sequenced using Oxford Nanopore Technologies (ONT). To ensure high-quality assemblies using Flye, raw reads were processed using the “Super Accuracy” base caller to minimize base-calling errors and improve the detection of potential genetic variations. For isolates 108, 144, and 246, a hybrid assembly approach was implemented, combining ONT long-reads with Illumina short-reads (Kolmogorov et al., 2019; O’Grady et al., n.d.). These three isolates served as well-founded positive controls to validate the accuracy of the toxin gene profiling pipeline and ensure the reliability of subtyping results across the cohort. 
 
 **2.2 Genomic Annotation and Structural Assessment of Pathogenicity Genes**
