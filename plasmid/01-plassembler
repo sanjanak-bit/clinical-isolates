@@ -1,0 +1,28 @@
+# Plassembler was used to identify and assemble plasmids from raw sequencing data.
+
+#!/bin/bash
+#SBATCH --account=def-acdoxey
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=32G
+#SBATCH --time=12:00:00
+#SBATCH --array=57-96
+#SBATCH --output=/home/s24kalra/scratch/sequencing_cedar/sup_basecalling_all_batches/Batch_1/plasmid_assembly/logs/plassembler_%A_%a.out
+#SBATCH --error=/home/s24kalra/scratch/sequencing_cedar/sup_basecalling_all_batches/Batch_1/plasmid_assembly/logs/plassembler_%A_%a.err
+
+
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate plassembler-env
+
+BASE=/home/s24kalra/scratch/sequencing_cedar/sup_basecalling_all_batches/Batch_1
+BARCODE=$(printf "barcode%02d" $SLURM_ARRAY_TASK_ID)
+
+mkdir -p plasmid_assembly/logs
+
+BARCODE=$(printf "barcode%02d" $SLURM_ARRAY_TASK_ID)
+
+plassembler long \
+  -l concat_fastqs/${BARCODE}_concat.fastq \
+  -d /home/s24kalra/plassembler_db \
+  -o plasmid_assembly/${BARCODE} \
+  -t 8 \
+  -f
