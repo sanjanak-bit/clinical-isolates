@@ -1,0 +1,199 @@
+# Toxin queries were blasted (Blastp) against prokka annotated .faa files were to get hits
+
+#!/bin/bash
+#SBATCH --account=def-aolaitan
+#SBATCH --job-name=prokka_cdif
+#SBATCH --time=3-00:00:00
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=24G
+#SBATCH --array=1-155%20
+#SBATCH --output=prokka_%A_%a.out
+#SBATCH --error=prokka_%A_%a.err
+#SBATCH --mail-type=ALL
+#SBATCH --mail-user=cbhluk@uwaterloo.ca
+set -eo pipefail
+
+# If you're using your conda env:
+# (If conda isnt initialized in batch jobs, the source line helps.)
+source ~/.bashrc
+conda activate prokka-env
+
+WORKDIR="$SLURM_SUBMIT_DIR"
+cd "$WORKDIR"
+
+INPUT_LIST="prokka_inputs.txt"
+FASTA="$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$INPUT_LIST")"
+
+if [[ -z "${FASTA:-}" ]]; then
+  echo "No FASTA found for task id $SLURM_ARRAY_TASK_ID"
+  exit 1
+fi
+
+mkdir -p prokka_annotations
+
+# isolate_110.fasta -> isolate_110
+BASE="$(basename "$FASTA" .fasta)"
+
+OUTDIR="prokka_annotations/${BASE}"
+mkdir -p "$OUTDIR"
+
+echo "Running Prokka on: $FASTA"
+echo "Output dir: $OUTDIR"
+
+prokka \
+  --outdir "$OUTDIR" \
+  --prefix "$BASE" \
+  --locustag "$BASE" \
+  --cpus "$SLURM_CPUS_PER_TASK" \
+  --kingdom Bacteria \
+  --genus Clostridioides \
+  --species difficile \
+  --strain "$BASE" \
+  --force \
+  "$FASTA"
+
+echo "Done: $BASE"
+
+# A prokka_annotations dir containing the prokka results for each isolate will be created.
+# For each isolate, the only file needed for further analysis is .faa file.
+# Copy all of the .faa files into a new dir and run the script below
+# This one I just ran on terminal with ./
+
+#!/bin/bash
+set -euo pipefail
+
+module load blast+/2.14.1
+
+# -----------------------------
+# Settings
+# -----------------------------
+OUTROOT="results"
+EVALUE="1e-10"
+MAX_TARGETS="5"
+
+# BLAST output format
+OUTFMT='6 qseqid sseqid pident length qlen slen qstart qend sstart send evalue bitscore'
+
+# -----------------------------
+# Checks
+# -----------------------------
+shopt -s nullglob
+
+toxins=( *_pro.fasta )
+isolates=( isolate_*.faa )
+
+if (( ${#toxins[@]} == 0 )); then
+  echo "ERROR: No toxin query files found matching '*_pro.fasta' in: $(pwd)" >&2
+  exit 1
+fi
+
+if (( ${#isolates[@]} == 0 )); then
+  echo "ERROR: No isolate protein files found matching 'isolate_*.faa' in: $(pwd)" >&2
+  exit 1
+fi
+
+mkdir -p "$OUTROOT"
+
+echo "Found ${#isolates[@]} isolate .faa files and ${#toxins[@]} toxin queries."
+echo "Output root: $OUTROOT"
+echo
+
+# -----------------------------
+# Main loop
+# -----------------------------
+for faa in "${isolates[@]}"; do
+  # isolate_879.faa -> isolate_879
+  iso="${faa%.faa}"
+
+  db="${iso}_prokka_db"
+  outdir="${OUTROOT}/toxin_blast_${iso}"
+
+  mkdir -p "$outdir"
+
+  echo "============================================================"
+  echo "Processing: $faa"
+  echo "DB prefix:  $db"
+  echo "Outdir:     $outdir"
+  echo "============================================================"
+
+  # Make DB (BLAST will create several files with this prefix)
+  makeblastdb -in "$faa" -dbtype prot -out "$db" >/dev/null
+
+  # Run BLASTP for each toxin query
+  for q in "${toxins[@]}"; do
+    base="$(basename "$q" .fasta)"  # e.g., tcdA_pro
+    blastp \
+      -query "$q" \
+      -db "$db" \
+      -out "${outdir}/${iso}_vs_${base}.tsv" \
+      -outfmt "$OUTFMT" \
+      -max_target_seqs "$MAX_TARGETS" \
+      -evalue "$EVALUE"
+  done
+
+  # Delete BLAST db files (all files created by makeblastdb with this prefix)
+  rm -f "${db}".p* "${db}".phr "${db}".pin "${db}".psq 2>/dev/null || true
+
+  echo "Done: $iso (BLAST DB deleted)"
+  echo
+done
+
+echo "All isolates processed. Results are in: $OUTROOT/"
+
+# A results dir containing sub dirs for each isolate will be formed. Inside these
+# isolate sub dir, 8 .tsv files will be present, as seen below.
+# isolate_110_vs_cdtA_pro.tsv  isolate_110_vs_cdtR_pro.tsv  isolate_110_vs_tcdB_pro.tsv  isolate_110_vs_tcdE_pro.tsv
+# isolate_110_vs_cdtB_pro.tsv  isolate_110_vs_tcdA_pro.tsv  isolate_110_vs_tcdC_pro.tsv  isolate_110_vs_tcdR_pro.tsv
+# Combine all the same gene .tsv files from each isolate and do the same analysis as before.
+
+
+##############################################################################################
+### Annotate isolates using Prokka and run blastp on .faa files to get hits for toxin genes
+##############################################################################################
+
+# RUN PROKKA
+
+# Step 1: Down Prokka using conda
+# --> (2026-02-16) I did the following commands to do so:
+
+# 1) Download the installer
+# wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
+
+# 2) Run the installer
+# bash Miniconda3-latest-Linux-x86_64.sh
+
+# *** If want to activate and deactivate (base) conda environment, just type activate / deactivate conda
+# --> Need Conda environment to allow the script command source ~/.bashrc to work
+
+# 3) Created the prokka-env needed for script to run by running this command in terminal:
+# --> conda create -n prokka-env --clone base -y
+
+# 4) All set! Do not need to activate conda to (base) or (prokka-env) to run the script!
+
+# Step 2: Create a prokka_inputs.txt (REQUIRED TO RUN THE SCRIPT IN PARALLEL) --> ls -l isolate_*.fasta > prokka_inputs.txt
+# This file must have one FASTA path per line. It should look like this:
+#isolate_110.fasta
+#isolate_115.fasta
+#isolate_132.fasta
+#isolate_141.fasta
+#isolate_146.fasta
+#isolate_162.fasta
+#isolate_163.fasta
+#isolate_169.fasta
+#isolate_178.fasta
+#isolate_179.fasta
+# But for the isolates you are about to run
+
+# Step 3: Copy the script below onto narval and run it in the same dir as your fasta files
+# REMEMBER to change all of the paths, ccount name and mail-user.
+# IMP - change the --array numbers. Count the lines (fasta files) in prokka_inputs.txt and
+# change 119 to that number. So for ex. if you are running this script on 44 fasta files,
+# --array=1-44%20. The %20 is how many fasta files will run at the same time.
+# To run the script in parallel - make sure to run it with sbatch
+
+# Step 4: Run 1st time for Prokka annotations, a 2nd time this time by cp the .faa produced files from Prokka's
+# 1st script run from their subdirectories back to main directory (resequenced_data_february). Once cp done,
+# run the script again, it will perform BLASTP this time.
+
+# Can remove .err and .out files once done 1st run if everything works out :)
+
