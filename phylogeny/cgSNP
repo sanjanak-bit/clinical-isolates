@@ -1,0 +1,154 @@
+#!/bin/bash
+# =============================================================================
+# cgSNP_pipeline.sh — Core-genome SNP phylogeny of clinical C. difficile isolates
+#
+# Steps:
+#   1. Roary      — pan-genome + concatenated core-gene alignment (MAFFT)
+#   2. SNP-sites  — extract cgSNPs + count constant sites
+#   3. IQ-TREE 2  — maximum-likelihood tree with ultrafast bootstrap
+#
+# Approach follows Wen et al. 2022 (Microbiol Spectr 10:e01322-21),
+# with IQ-TREE in place of RAxML.
+#
+# Input : Bakta annotations (one folder per isolate, <prefix>.gff3 inside,
+#         with ##FASTA section)
+# Output: clinical_cgSNP.contree (tree with bootstrap support)
+#
+# Conda environments:
+#   conda create -n roary-env -c bioconda -c conda-forge roary
+#   conda create -n cgsnp     -c bioconda -c conda-forge snp-sites iqtree snp-dists
+#
+# Run on dox7 inside tmux:
+#   tmux new -s cgsnp
+#   bash cgSNP_pipeline.sh 2>&1 | tee cgSNP_pipeline.log
+#   (detach: Ctrl-b then d  |  reattach: tmux attach -t cgsnp)
+#
+# Results (155 clinical isolates):
+#   Constant sites (A,C,G,T): 856994,225779,399662,662752 (~2.15 Mb)
+#   cgSNP sites: 90,426
+# =============================================================================
+
+set -euo pipefail
+
+source "$(conda info --base)/etc/profile.d/conda.sh"
+
+# --- paths ---
+BASE="/home/sanjana/Desktop/Sequencing_data/clinical_isolates_final_results"
+BAKTA_DIR="$BASE/bakta_annotation"
+STAGE_DIR="$BASE/roary_output/gff_input"                    # clean-named GFF copies
+ROARY_DIR="$BASE/roary_output/roary_i95_cd99_only_clinical" # Roary output
+TREE_DIR="$BASE/cgSNP_tree"                                 # SNP-sites + IQ-TREE output
+
+CORE_ALN="$ROARY_DIR/core_gene_alignment.aln"
+THREADS=10   # dox7 has 12 cores
+
+# =============================================================================
+# STEP 1 — Roary
+# =============================================================================
+conda activate roary-env
+
+if [[ -s "$CORE_ALN" ]]; then
+    echo "[Step 1] Core alignment already exists — skipping Roary"
+else
+    mkdir -p "$STAGE_DIR"
+
+    # Stage one GFF per isolate with a clean sample name.
+    # Bakta writes .gff3; Roary expects .gff and uses the file name as
+    # sample name, so suffixes like .nextpolish / _assembly are stripped.
+    echo "[Step 1] Staging GFF files..."
+    for d in "$BAKTA_DIR"/isolate_*; do
+        gff=$(find "$d" -maxdepth 1 -name "*.gff3" | head -n 1)
+        if [[ -z "$gff" ]]; then
+            echo "WARNING: no .gff3 in $d — skipped" >&2
+            continue
+        fi
+        name=$(basename "$d")
+        name=${name%.nextpolish}
+        name=${name%_assembly}
+        cp "$gff" "$STAGE_DIR/${name}.gff"
+    done
+    echo "GFF files staged: $(ls "$STAGE_DIR"/*.gff | wc -l)"
+
+    # Remove Bakta's ##feature-ontology header (BioPerl in Roary warns on it)
+    sed -i '/^##feature-ontology/d' "$STAGE_DIR"/*.gff
+
+    # Roary requires the ##FASTA section at the end of each GFF
+    missing=$(grep -L "^##FASTA" "$STAGE_DIR"/*.gff || true)
+    if [[ -n "$missing" ]]; then
+        echo "ERROR: these GFFs lack a ##FASTA section:" >&2
+        echo "$missing" >&2
+        exit 1
+    fi
+
+    # Roary refuses to reuse an existing output folder
+    if [[ -e "$ROARY_DIR" ]]; then
+        echo "ERROR: $ROARY_DIR exists but has no core alignment — remove it and rerun" >&2
+        exit 1
+    fi
+
+    #  -i 95      minimum BLASTP percent identity for clustering (Roary default)
+    #  -cd 99     a gene is "core" if present in >=99% of isolates
+    #  -s         do not split paralogs
+    #  -g 200000  maximum number of clusters
+    #  -e --mafft create core-gene alignment with MAFFT
+    echo "[Step 1] Running Roary..."
+    roary \
+        -i 95 \
+        -cd 99 \
+        -s \
+        -g 200000 \
+        -e --mafft \
+        -p "$THREADS" \
+        -f "$ROARY_DIR" \
+        "$STAGE_DIR"/*.gff
+
+    echo "[Step 1] Roary complete"
+fi
+
+conda deactivate
+
+# =============================================================================
+# STEP 2 — SNP-sites
+# =============================================================================
+conda activate cgsnp
+
+mkdir -p "$TREE_DIR"
+cd "$TREE_DIR"
+
+# Count constant (invariant) sites per base, order A,C,G,T — for IQ-TREE -fconst
+echo "[Step 2] Counting constant sites..."
+snp-sites -C "$CORE_ALN" | tee constant_sites.txt
+
+# Extract SNP columns; -c keeps only columns made entirely of A/C/G/T
+echo "[Step 2] Extracting cgSNPs..."
+snp-sites -c -o core_snps.aln "$CORE_ALN"
+
+echo "Isolates in alignment: $(grep -c '>' core_snps.aln)"
+echo "cgSNP sites: $(awk '/^>/{if(n++)exit; next}{l+=length($0)}END{print l}' core_snps.aln)"
+
+# Pairwise SNP distance matrix
+snp-dists core_snps.aln > pairwise_cgSNP.tsv
+
+# =============================================================================
+# STEP 3 — IQ-TREE 2
+# =============================================================================
+FCONST=$(cat constant_sites.txt)
+
+#  -s       input SNP alignment
+#  -m MFP   ModelFinder Plus: select best-fit model (BIC), then infer tree
+#  -fconst  add back invariant sites so branch lengths are not inflated
+#  -B 1000  1000 ultrafast bootstrap replicates (>=95 = strong support)
+#  -T       CPU threads
+echo "[Step 3] Running IQ-TREE..."
+iqtree2 \
+    -s core_snps.aln \
+    -m MFP \
+    -fconst "$FCONST" \
+    -B 1000 \
+    -T "$THREADS" \
+    --prefix clinical_cgSNP
+
+echo "Pipeline complete."
+echo "  Tree with support values : $TREE_DIR/clinical_cgSNP.contree"
+echo "  Model + run summary      : $TREE_DIR/clinical_cgSNP.iqtree"
+echo "  Pairwise SNP distances   : $TREE_DIR/pairwise_cgSNP.tsv"
